@@ -1488,8 +1488,8 @@ def eval_track3_online_1shot(api_key: str, model: str, max_tasks: int = 5) -> Tu
             if wt_ok:
                 wt_hits += 1
                 try:
-                    vr = abc_mod.verify_mesh(str(cand_glb), str(ref_glb), task.expected_bbox)
-                    iou = float(getattr(vr, "iou", 0.0) or 0.0)
+                    vr = abc_mod.verify_mesh(cand_glb, ref_glb, expected_bbox=None)
+                    iou = float(getattr(vr, "volumetric_iou", 0.0) or 0.0)
                 except Exception:
                     # Fallback volume similarity proxy if trimesh/scipy missing
                     ref_parts = parse_eval_parts(r_ref.stdout)
