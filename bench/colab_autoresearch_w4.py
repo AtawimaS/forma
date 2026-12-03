@@ -423,7 +423,8 @@ def propose_llm_patch(
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.28,
-            "max_tokens": 3500,
+            "max_tokens": 8192,
+            "reasoning": {"effort": "medium"},
         }
     ).encode()
     req = urllib.request.Request(
@@ -1446,7 +1447,8 @@ def eval_track3_online_1shot(api_key: str, model: str, max_tasks: int = 5) -> Tu
                         {"role": "user", "content": task.prompt},
                     ],
                     "temperature": 0.0,
-                    "max_tokens": 1200,
+                    "max_tokens": 4096,
+                    "reasoning": {"effort": "low"},
                 }
             ).encode()
             req = urllib.request.Request(
@@ -2473,7 +2475,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--resume", action="store_true", help="Resume from checkpoint JSONL/state (local or --drive-dir).")
     ap.add_argument("--drive-dir", default="", help="Optional Google Drive directory to mirror checkpoints/patches every round.")
     ap.add_argument("--out-dir", default="", help="Output directory for state, report, charts, counterexamples, and tarball.")
-    ap.add_argument("--model", default="anthropic/claude-sonnet-4", help="OpenRouter model ID when OPENROUTER_API_KEY is set.")
+    ap.add_argument("--model", default="google/gemini-4-neon", help="OpenRouter model ID when OPENROUTER_API_KEY is set (e.g. google/gemini-4-neon, google/gemini-4-carbon, google/gemini-4-hydrogen).")
     ap.add_argument("--seed", type=int, default=4040, help="Deterministic PRNG seed.")
     ap.add_argument("--dry-run", action="store_true", help="Verify baselines for selected tracks without mutating repo files.")
     return ap
