@@ -378,7 +378,7 @@ def verify_glb_uvs_and_nonoverlap(glb_path: Path, reported_util_pct: float) -> T
 # LLM Patch Helper (OpenRouter `<<<SEARCH / === / >>>REPLACE`)
 # ---------------------------------------------------------------------------
 
-def extract_focused_slice(src: str, max_chars: int = 26000, focus_hint: str = "") -> str:
+def extract_focused_slice(src: str, max_chars: int = 16000, focus_hint: str = "") -> str:
     """Keep prompt sizes bounded for large Rust files while preserving exact line text."""
     if len(src) <= max_chars:
         return src
@@ -405,7 +405,7 @@ def propose_llm_patch(
     history: List[str],
     focus_hint: str = "",
 ) -> Tuple[str, Optional[str]]:
-    focused = extract_focused_slice(src, max_chars=26000, focus_hint=focus_hint)
+    focused = extract_focused_slice(src, max_chars=16000, focus_hint=focus_hint)
     prompt = (
         f"You are an elite Rust computational geometry, systems performance, and DSL engineer.\n"
         f"Target file: `{rel_file}` (pure Rust, zero new crates, 100% deterministic!).\n\n"
@@ -423,8 +423,8 @@ def propose_llm_patch(
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.28,
-            "max_tokens": 8192,
-            "reasoning": {"effort": "medium"},
+            "max_tokens": 4096,
+            "reasoning": {"effort": "low"},
         }
     ).encode()
     req = urllib.request.Request(
@@ -1447,7 +1447,7 @@ def eval_track3_online_1shot(api_key: str, model: str, max_tasks: int = 5) -> Tu
                         {"role": "user", "content": task.prompt},
                     ],
                     "temperature": 0.0,
-                    "max_tokens": 4096,
+                    "max_tokens": 2048,
                     "reasoning": {"effort": "low"},
                 }
             ).encode()
@@ -1887,8 +1887,8 @@ def run_track1(
         t1["round"] += 1
         slice_done += 1
         r_idx = t1["round"]
-        # Escalate LLM cadence during long plateaus to escape local optima
-        llm_period = 2 if t1["plateau"] >= 10 else 3
+        # Balanced LLM cadence: 75% zero-cost evolutionary knob sweeps, 25% LLM structural patches
+        llm_period = 4
         use_llm = bool(api_key) and (r_idx % llm_period == 0)
         target_path: Optional[Path] = None
         new_src: Optional[str] = None
@@ -2115,8 +2115,8 @@ def run_track2(
             f"bank_fail={active_failures}, new_ce={new_ces}"
         )
 
-        # Step B: CEGAR LLM patch repair when OPENROUTER_API_KEY is set and active counterexamples exist
-        if api_key and bank_res["failed_cases"]:
+        # Step B: CEGAR LLM patch repair (every 2nd round or on newly discovered counterexamples)
+        if api_key and bank_res["failed_cases"] and (new_ces > 0 or r_idx % 2 == 1):
             # Rotate across all active counterexamples instead of getting stuck on failed_cases[0]
             top_fail = bank_res["failed_cases"][(r_idx - 1) % len(bank_res["failed_cases"])]
             top_case = next((c for c in ce_bank if c.case_id == top_fail["case_id"]), ce_bank[0])
