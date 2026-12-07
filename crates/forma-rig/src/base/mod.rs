@@ -13,7 +13,7 @@ pub mod sweater;
 pub mod weights;
 
 use crate::geom::Bvh;
-use crate::mesh::{face_normal, triangulate};
+use crate::mesh::{face_normal, triangulate, vertex_normals};
 use crate::sdf::{armless_field, weight_snap, Hands, Shape};
 use crate::tex::png_rgb;
 use arms::{ArmsCfg, ArmsField};
@@ -174,51 +174,74 @@ impl Built {
 }
 
 /// meshoptimizer's collapse of a polygon mesh to `ratio` of its triangles: the surviving vertices (their old indices, in
-/// order, positions unchanged) and the triangles over them.
+/// order), where they now stand and the triangles over them.
 pub struct Decimated {
     pub keep: Vec<usize>,
     pub tris: Vec<[usize; 3]>,
+    /// The survivors' positions: an inside vertex moved to the point that best fits the surface it stands for, an open
+    /// edge's where it was.
+    pub verts: Vec<DVec3>,
 }
 
-pub fn decimate(verts: &[DVec3], faces: &[Vec<usize>], ratio: f64) -> Decimated {
-    decimate_with(verts, faces, ratio, triangulate, true)
+/// `decimate_with` with the polygons fanned and the open edges locked.
+pub fn decimate(
+    verts: &[DVec3],
+    faces: &[Vec<usize>],
+    ratio: f64,
+    regularize: meshopt::SimplifyOptions,
+) -> Decimated {
+    decimate_with(verts, faces, ratio, triangulate, true, regularize)
 }
 
-/// `decimate` with the triangulation of the polygons chosen (the host's modifier splits quads along the shorter diagonal) and
-/// the open edges free (the host's modifier collapses them too: locked, the thin rolled bands keep their cut ring and the
-/// collapse spends its error elsewhere).
+/// `decimate` with the triangulation of the polygons chosen (the host's modifier splits quads along the shorter diagonal)
+/// and the open edges free or locked (the host's modifier collapses them too: locked, the thin rolled bands keep their cut
+/// ring and the collapse spends its error elsewhere). `regularize` (`None`, `RegularizeLight` or `Regularize`) evens out
+/// the triangle sizes at some error: on a skinned part that bends a lot, the plain error-driven collapse leaves long
+/// slivers that fold and poke out at the joints. The collapse is error-driven and, like the host's modifier, moves
+/// each surviving inside vertex to the point that best fits the surface it stands for: kept on the full mesh's grid, the
+/// survivors' edges would show the grid's rows and columns, and the error would be several times larger. A moved vertex
+/// takes its values (normals, colours, weights, targets) from the full mesh under it (`carry`).
 pub fn decimate_with(
     verts: &[DVec3],
     faces: &[Vec<usize>],
     ratio: f64,
     tri: fn(&[DVec3], &[usize]) -> Vec<[usize; 3]>,
     lock_border: bool,
+    regularize: meshopt::SimplifyOptions,
 ) -> Decimated {
     let tris: Vec<[usize; 3]> = faces.iter().flat_map(|f| tri(verts, f)).collect();
     if tris.is_empty() {
         return Decimated {
             keep: vec![],
             tris: vec![],
+            verts: vec![],
         }; // meshopt asserts target <= index count
     }
-    let idx: Vec<u32> = tris.iter().flatten().map(|&i| i as u32).collect();
-    let pos: Vec<[f32; 3]> = verts
+    let mut idx: Vec<u32> = tris.iter().flatten().map(|&i| i as u32).collect();
+    let mut pos: Vec<[f32; 3]> = verts
         .iter()
         .map(|p| [p.x as f32, p.y as f32, p.z as f32])
         .collect();
-    let target = ((tris.len() as f64 * ratio).round() as usize).clamp(1, tris.len().max(1)); // a ratio over 1 keeps all
-    let out = meshopt::simplify_decoder(
-        &idx,
-        &pos,
+    // a ratio over 1 keeps all
+    let target = ((tris.len() as f64 * ratio).round() as usize).clamp(1, tris.len().max(1));
+    let mut options = meshopt::SimplifyOptions::ErrorAbsolute | regularize;
+    if lock_border {
+        options |= meshopt::SimplifyOptions::LockBorder;
+    }
+    let n = meshopt::simplify_with_update(
+        &mut idx,
+        &mut pos,
+        &mut [],
+        &[],
+        0,
+        None,
         target * 3,
         1.0,
-        if lock_border {
-            meshopt::SimplifyOptions::LockBorder | meshopt::SimplifyOptions::ErrorAbsolute
-        } else {
-            meshopt::SimplifyOptions::ErrorAbsolute
-        },
+        options,
         None,
     );
+    idx.truncate(n);
+    let out = idx;
     let mut new = vec![usize::MAX; verts.len()];
     let mut keep = vec![];
     let tris = out
@@ -245,8 +268,37 @@ pub fn decimate_with(
         let t: Vec<[usize; 3]> = tris;
         t.into_iter().map(|t| t.map(|i| rank[i])).collect()
     };
-    let keep = order.iter().map(|&k| keep[k]).collect();
-    Decimated { keep, tris }
+    let keep: Vec<usize> = order.iter().map(|&k| keep[k]).collect();
+    let verts = keep
+        .iter()
+        .map(|&k| DVec3::from_array(pos[k].map(f64::from)))
+        .collect();
+    Decimated { keep, tris, verts }
+}
+
+/// The full mesh's values at points on its surface (a decimated part's moved vertices), blended across the triangle
+/// under each point.
+fn carry<const N: usize>(
+    full: &[DVec3],
+    tris: &[[usize; 3]],
+    rows: &[[f64; N]],
+    at: &[DVec3],
+) -> Vec<[f64; N]> {
+    let t: Vec<[u32; 3]> = tris.iter().map(|t| t.map(|i| i as u32)).collect();
+    let table: Vec<Vec<f64>> = rows.iter().map(|r| r.to_vec()).collect();
+    weights::surface_weights(full, &t, &table, at)
+        .into_iter()
+        .map(|r| std::array::from_fn(|k| r[k]))
+        .collect()
+}
+
+/// `carry` for points and directions.
+fn carry_v(full: &[DVec3], tris: &[[usize; 3]], rows: &[DVec3], at: &[DVec3]) -> Vec<DVec3> {
+    let r: Vec<[f64; 3]> = rows.iter().map(|p| p.to_array()).collect();
+    carry(full, tris, &r, at)
+        .into_iter()
+        .map(DVec3::from_array)
+        .collect()
 }
 
 /// The larger of the two one-sided distances between the vertex sets and the other mesh's surface.
@@ -269,10 +321,6 @@ pub fn hausdorff(av: &[DVec3], at: &[[usize; 3]], bv: &[DVec3], bt: &[[usize; 3]
 
 fn tri_count(f: &[Vec<usize>]) -> usize {
     f.iter().map(|f| f.len() - 2).sum()
-}
-
-fn rows<T: Clone>(v: &[T], keep: &[usize]) -> Vec<T> {
-    keep.iter().map(|&i| v[i].clone()).collect()
 }
 
 /// Builds the base of a document.
@@ -375,13 +423,20 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
             .ok_or_else(|| format!("names.{k}"))
     };
     let (body_name, arms_name) = (node_name("body")?, node_name("arms")?);
-    let (b_model, b_faces, b_uv, b_colour, b_groups, b_keep) = if opts.decimate {
+    let (b_model, b_faces, b_uv, b_colour, b_normals, b_weigh) = if opts.decimate {
         let ratio = num(&doc["decimate"], &body_name)?;
-        let d = decimate(&model, &quads, ratio);
-        let verts = rows(&model, &d.keep);
+        // lightly regularized: error-driven alone, slivers at the seated armpit poke out from under the arm
+        let d = decimate(
+            &model,
+            &quads,
+            ratio,
+            meshopt::SimplifyOptions::RegularizeLight,
+        );
+        let verts = d.verts.clone();
+        let full = d.tris_of(&quads, &model);
         let faces: Vec<Vec<usize>> = d.tris.iter().map(|t| t.to_vec()).collect();
-        let dd: Vec<DVec3> = rows(&ul.verts, &d.keep);
-        let kept32 = rows(&d32, &d.keep);
+        let dd: Vec<DVec3> = carry_v(&model, &full, &ul.verts, &verts);
+        let kept32: Vec<DVec3> = dd.iter().map(|&p| f32v(p)).collect();
         let uv = d
             .tris
             .iter()
@@ -390,7 +445,7 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
                 t.iter().map(|&i| cube_uv(n, dd[i], bc.felt_tile)).collect()
             })
             .collect();
-        let hd = hausdorff(&model, &d.tris_of(&quads, &model), &verts, &d.tris);
+        let hd = hausdorff(&model, &full, &verts, &d.tris);
         report.push(format!(
             "body: {} -> {} triangles ({} -> {} vertices), Hausdorff {:.3e} model units",
             tri_count(&quads),
@@ -399,34 +454,47 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
             verts.len(),
             hd
         ));
+        let tint = carry(&model, &full, &colour, &verts);
+        let normals = carry_v(&model, &full, &vertex_normals(&model, &quads), &verts)
+            .into_iter()
+            .map(DVec3::normalize)
+            .collect();
+        // the weights are smoothed along the edges, and on evened-out triangles they would spread wider (her seated lap
+        // rises): they are smoothed on the plain error-driven collapse and carried to the body's vertices
+        let w = decimate(&model, &quads, ratio, meshopt::SimplifyOptions::None);
+        let f32: Vec<[u32; 3]> = full.iter().map(|t| t.map(|i| i as u32)).collect();
+        let groups = weights::surface_weights(&model, &f32, &ul.groups, &w.verts);
+        let w_faces = w.tris.iter().map(|t| t.to_vec()).collect::<Vec<_>>();
         (
             verts,
             faces,
             uv,
-            rows(&colour, &d.keep),
-            rows(&ul.groups, &d.keep),
-            d.keep,
+            tint,
+            normals,
+            Some((w.verts, groups, w_faces)),
         )
     } else {
-        (
-            model.clone(),
-            quads,
-            quad_uv,
-            colour,
-            ul.groups,
-            (0..model.len()).collect(),
-        )
+        (model, quads, quad_uv, colour, vec![], None)
     };
-    let _ = b_keep;
-    let b_edges = edges_of(&b_faces);
-    let body_table = weights::trunk_table(
-        &wc,
-        &frame,
-        shape.pose.body_base,
-        &b_groups,
-        &b_model,
-        &b_edges,
-    );
+    let body_table = match b_weigh {
+        Some((wv, wg, wf)) => {
+            let table =
+                weights::trunk_table(&wc, &frame, shape.pose.body_base, &wg, &wv, &edges_of(&wf));
+            let t32: Vec<[u32; 3]> = wf
+                .iter()
+                .map(|f| [f[0] as u32, f[1] as u32, f[2] as u32])
+                .collect();
+            weights::surface_weights(&wv, &t32, &table, &b_model)
+        }
+        None => weights::trunk_table(
+            &wc,
+            &frame,
+            shape.pose.body_base,
+            &ul.groups,
+            &b_model,
+            &edges_of(&b_faces),
+        ),
+    };
     let shoulder = shape.arm[0].0;
     let follow = weights::shoulder_follow(&wc, &frame, shoulder, &b_model, true);
     let mut body_names = wc.trunk.clone();
@@ -469,6 +537,7 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
         targets: body_targets,
         target_normals: false,
         material: skin_mat,
+        normals: b_normals,
         ..Default::default()
     }];
     lap("body", &mut report, &mut t);
@@ -485,12 +554,40 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
         .iter()
         .map(|q| q.iter().map(|&i| i as usize).collect())
         .collect();
-    let (a_fingered, a_faces, a_uv, a_colour, a_edges) = if opts.decimate {
+    let to_d = |p: DVec3| frame.to_design(p);
+    let to_m = |p: DVec3| frame.to_model(p);
+    // the basis moves each vertex along the mesh's edges, so it is found on the full arms and the survivors take their rows
+    // (on the decimated edges it would slide them off the surface their normals come from)
+    let (f_base, f_fingers, f_seated) = arms::mitten_basis(
+        &shape,
+        &ac,
+        &m_model,
+        &arms::quad_edges(&am.quads),
+        &to_d,
+        &to_m,
+    );
+    let f_normals = if opts.decimate {
+        vertex_normals(&f_base, &q_faces)
+    } else {
+        vec![]
+    };
+    let (a_faces, a_uv, a_colour, a_edges, a_at) = if opts.decimate {
         let ratio = num(&doc["decimate"], &arms_name)?;
-        let d = decimate(&m_model, &q_faces, ratio);
-        let verts = rows(&m_model, &d.keep);
-        let m32: Vec<DVec3> = rows(&am.meshed, &d.keep).into_iter().map(f32v).collect();
-        let basis = rows(&am.basis, &d.keep);
+        // the arms as they are drawn (the mitten basis), as the host decimates them
+        // lightly regularized: error-driven alone, the upper arm creases where it meets the shoulder
+        let d = decimate(
+            &f_base,
+            &q_faces,
+            ratio,
+            meshopt::SimplifyOptions::RegularizeLight,
+        );
+        let verts = d.verts.clone();
+        let full = d.tris_of(&q_faces, &f_base);
+        let m32: Vec<DVec3> = carry_v(&f_base, &full, &am.meshed, &verts)
+            .into_iter()
+            .map(f32v)
+            .collect();
+        let basis = carry_v(&f_base, &full, &am.basis, &verts);
         let uv: Vec<Vec<[f64; 2]>> = d
             .tris
             .iter()
@@ -501,7 +598,7 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
                     .collect()
             })
             .collect();
-        let hd = hausdorff(&m_model, &d.tris_of(&q_faces, &m_model), &verts, &d.tris);
+        let hd = hausdorff(&f_base, &full, &verts, &d.tris);
         report.push(format!(
             "arms: {} -> {} triangles ({} -> {} vertices), Hausdorff {:.3e} model units",
             tri_count(&q_faces),
@@ -512,27 +609,36 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
         ));
         let edges = arms::tri_edges(&d.tris);
         (
-            verts,
             d.tris.iter().map(|t| t.to_vec()).collect::<Vec<_>>(),
             uv,
-            rows(&am.colour, &d.keep),
+            carry(&f_base, &full, &am.colour, &verts),
             edges,
+            Some((full, verts)),
         )
     } else {
         let uv = am.uv.iter().map(|q| q.to_vec()).collect();
         (
-            m_model,
             q_faces,
             uv,
             am.colour.clone(),
             arms::quad_edges(&am.quads),
+            None,
         )
     };
     lap("arms mesh", &mut report, &mut t);
-    let to_d = |p: DVec3| frame.to_design(p);
-    let to_m = |p: DVec3| frame.to_model(p);
-    let (a_base, a_fingers, a_seated) =
-        arms::mitten_basis(&shape, &ac, &a_fingered, &a_edges, &to_d, &to_m);
+    // each survivor takes the basis of the full arms where it stands on them
+    let (a_fingers, a_seated, a_normals, a_base) = match a_at {
+        Some((full, at)) => (
+            carry_v(&f_base, &full, &f_fingers, &at),
+            carry_v(&f_base, &full, &f_seated, &at),
+            carry_v(&f_base, &full, &f_normals, &at)
+                .into_iter()
+                .map(DVec3::normalize)
+                .collect(),
+            at,
+        ),
+        None => (f_fingers, f_seated, vec![], f_base),
+    };
     let tight = ArmsField::new(&shape, Hands::Mitten, &ac, false);
     let (a_table, _lump, hand_share) = weights::arm_tables(
         &wc,
@@ -592,6 +698,7 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
         targets: a_targets,
         target_normals: true,
         material: skin_mat,
+        normals: a_normals,
         ..Default::default()
     });
     lap("arms", &mut report, &mut t);
@@ -635,37 +742,39 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
             })
             .map(String::from)
             .ok_or_else(|| format!("names.leaves: nothing for {}", spec.name))?;
-        let (verts, faces, tint, keep) = if opts.decimate {
+        let (faces, tint, normals, wilt, verts) = if opts.decimate {
             let ratio = num(&doc["decimate"], &name)?;
-            let d = decimate(&full, &fresh.faces, ratio);
-            let verts = rows(&full, &d.keep);
-            let hd = hausdorff(&full, &d.tris_of(&fresh.faces, &full), &verts, &d.tris);
+            let d = decimate(&full, &fresh.faces, ratio, meshopt::SimplifyOptions::None);
+            let tris = d.tris_of(&fresh.faces, &full);
+            let verts = d.verts;
+            let hd = hausdorff(&full, &tris, &verts, &d.tris);
             report.push(format!(
                 "{name}: {} -> {} triangles, Hausdorff {:.3e} model units",
                 tri_count(&fresh.faces),
                 d.tris.len(),
                 hd
             ));
+            // each survivor moves as the full leaf under it moves when the leaf wilts
+            let droop: Vec<DVec3> = wil.iter().zip(&full).map(|(w, f)| *w - *f).collect();
+            let wilt = carry_v(&full, &tris, &droop, &verts)
+                .into_iter()
+                .zip(&verts)
+                .map(|(d, &v)| v + d)
+                .collect();
+            let normals = carry_v(&full, &tris, &vertex_normals(&full, &fresh.faces), &verts)
+                .into_iter()
+                .map(DVec3::normalize)
+                .collect();
             (
-                verts,
                 d.tris.iter().map(|t| t.to_vec()).collect(),
-                rows(&fresh.tint, &d.keep),
-                d.keep,
+                carry(&full, &tris, &fresh.tint, &verts),
+                normals,
+                wilt,
+                verts,
             )
         } else {
-            (
-                full.clone(),
-                fresh.faces.clone(),
-                fresh.tint.clone(),
-                (0..full.len()).collect(),
-            )
+            (fresh.faces.clone(), fresh.tint.clone(), vec![], wil, full)
         };
-        // each survivor is a vertex of the full leaf: it moves as that vertex moves when the leaf wilts
-        let wilt: Vec<DVec3> = keep
-            .iter()
-            .zip(&verts)
-            .map(|(&k, &v)| v + (wil[k] - full[k]))
-            .collect();
         parts.push(Part {
             name,
             weights: vec![vec![1.0]; verts.len()],
@@ -677,6 +786,7 @@ pub fn build(doc: &Value, opts: Options) -> R<Built> {
             targets: vec![("wilt".into(), wilt)],
             target_normals: false,
             material: 1,
+            normals,
             ..Default::default()
         });
     }
@@ -791,12 +901,18 @@ fn check_fields(doc: &Value, shape: &Shape, ac: &ArmsCfg) -> R<()> {
 mod tests {
     use super::*;
 
-    /// A flat 12 x 12 quad grid: a collapse keeps positions and lands near the ratio, with the border free or locked.
+    /// A 12 x 12 quad grid bent into a half cylinder: the collapse lands near the ratio and leaves its survivors on the
+    /// surface, the inside ones moved off the grid; locked, the open edges stay where they were.
     #[test]
-    fn a_collapse_keeps_positions_and_reaches_about_the_ratio_with_the_border_free_or_locked() {
-        let n = 12;
+    fn a_collapse_reaches_about_the_ratio_and_places_its_survivors_on_the_surface() {
+        let (n, r) = (12, 4.0);
+        let border =
+            |i: usize| i % (n + 1) == 0 || i % (n + 1) == n || i / (n + 1) == 0 || i / (n + 1) == n;
         let verts: Vec<DVec3> = (0..(n + 1) * (n + 1))
-            .map(|i| DVec3::new((i % (n + 1)) as f64, (i / (n + 1)) as f64, 0.0))
+            .map(|i| {
+                let a = (i % (n + 1)) as f64 / n as f64 * std::f64::consts::PI;
+                f32v(DVec3::new(r * a.cos(), (i / (n + 1)) as f64, r * a.sin()))
+            })
             .collect();
         let faces: Vec<Vec<usize>> = (0..n * n)
             .map(|k| {
@@ -805,7 +921,14 @@ mod tests {
             })
             .collect();
         for lock in [true, false] {
-            let d = decimate_with(&verts, &faces, 0.5, triangulate, lock);
+            let d = decimate_with(
+                &verts,
+                &faces,
+                0.5,
+                triangulate,
+                lock,
+                meshopt::SimplifyOptions::None,
+            );
             assert!(
                 d.tris.len() < 2 * n * n && d.tris.len() >= n,
                 "{}",
@@ -813,8 +936,19 @@ mod tests {
             );
             assert!(d.keep.windows(2).all(|w| w[0] < w[1]));
             assert!(d.tris.iter().flatten().all(|&i| i < d.keep.len()));
+            assert_eq!(d.verts.len(), d.keep.len());
+            assert!(
+                d.verts.iter().all(|p| (p.x.hypot(p.z) - r).abs() < 0.05),
+                "a survivor left the surface"
+            );
+            assert!(
+                d.keep.iter().zip(&d.verts).any(|(&k, p)| *p != verts[k]),
+                "nothing moved"
+            );
             if lock {
-                // the border corners stay
+                for (&k, p) in d.keep.iter().zip(&d.verts) {
+                    assert!(!border(k) || *p == verts[k], "open edge vertex {k} moved");
+                }
                 assert!(d.keep.contains(&0) && d.keep.contains(&((n + 1) * (n + 1) - 1)));
             }
         }

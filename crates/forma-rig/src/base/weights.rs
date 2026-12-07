@@ -348,21 +348,17 @@ pub fn limit(table: &[Vec<f64>], max: usize) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// Weights of the source surface under each point, blended across the triangle it lies over, so a garment bends exactly like
-/// the skin below it.
-pub fn surface_weights(
+/// The triangle of the surface under each point (its index in `tris`) and the point's barycentric weights in it, summing to 1
+/// (None: no triangles).
+pub fn surface_hits(
     verts: &[DVec3],
     tris: &[[u32; 3]],
-    table: &[Vec<f64>],
     points: &[DVec3],
-) -> Vec<Vec<f64>> {
+) -> Vec<Option<(usize, [f64; 3])>> {
     let v32: Vec<Vec3> = verts.iter().map(|p| p.as_vec3()).collect();
     let bvh = Bvh::new(&v32, tris);
-    let k = table.first().map_or(0, Vec::len);
     crate::geom::par_map(points.len(), |i| {
-        let Some(h) = bvh.nearest(points[i].as_vec3(), f32::INFINITY) else {
-            return vec![0.0; k];
-        };
+        let h = bvh.nearest(points[i].as_vec3(), f32::INFINITY)?;
         let t = tris[h.tri];
         let (a, b, c) = (
             verts[t[0] as usize],
@@ -373,22 +369,44 @@ pub fn surface_weights(
         let (d00, d01, d11, d20, d21) =
             (v0.dot(v0), v0.dot(v1), v1.dot(v1), v2.dot(v0), v2.dot(v1));
         let den = d00 * d11 - d01 * d01;
-        let (u, w) = ((d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den);
+        // a zero-area triangle: its first corner (dividing would give NaN)
+        let (u, w) = if den.abs() < 1e-18 {
+            (0.0, 0.0)
+        } else {
+            ((d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den)
+        };
         let bary = [
             (1.0 - u - w).clamp(0.0, 1.0),
             u.clamp(0.0, 1.0),
             w.clamp(0.0, 1.0),
         ];
         let sum: f64 = bary.iter().sum();
-        (0..k)
-            .map(|j| {
-                (0..3)
-                    .map(|m| bary[m] * table[t[m] as usize][j])
-                    .sum::<f64>()
-                    / sum
-            })
-            .collect()
+        Some((h.tri, bary.map(|x| x / sum)))
     })
+}
+
+/// Weights of the source surface under each point, blended across the triangle it lies over, so a garment bends exactly like
+/// the skin below it.
+pub fn surface_weights(
+    verts: &[DVec3],
+    tris: &[[u32; 3]],
+    table: &[Vec<f64>],
+    points: &[DVec3],
+) -> Vec<Vec<f64>> {
+    let k = table.first().map_or(0, Vec::len);
+    surface_hits(verts, tris, points)
+        .into_iter()
+        .map(|h| match h {
+            None => vec![0.0; k],
+            Some((t, bary)) => (0..k)
+                .map(|j| {
+                    (0..3)
+                        .map(|m| bary[m] * table[tris[t][m] as usize][j])
+                        .sum()
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -422,5 +440,14 @@ mod tests {
             &[DVec3::new(0.25, 0.25, 0.1)],
         );
         assert!((w[0][0] - 0.5).abs() < 1e-6 && (w[0][1] - 0.25).abs() < 1e-6);
+        // a triangle collapsed to a point gives its first corner's weights, not NaN
+        let p = DVec3::new(0.5, 0.5, 0.0);
+        let w = surface_weights(
+            &[p, p, p],
+            &[[0, 1, 2]],
+            &[vec![1.0, 0.0], vec![0.0, 1.0], vec![0.0, 0.0]],
+            &[DVec3::new(0.5, 0.5, 0.1)],
+        );
+        assert_eq!(w[0], vec![1.0, 0.0]);
     }
 }

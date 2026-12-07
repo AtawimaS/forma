@@ -631,10 +631,17 @@ fn health(pos: &[Vec3], tris: &[[u32; 3]]) -> Value {
     let mut used: Vec<usize> = rep.clone();
     used.sort_unstable();
     used.dedup();
+    // faces the weld makes identical (parts stacked at rest) are one face, as BMesh's remove_doubles leaves them
+    let mut seen = std::collections::HashSet::new();
     let faces: Vec<[u32; 3]> = tris
         .iter()
         .map(|t| t.map(|i| rep[i as usize] as u32))
         .filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
+        .filter(|t| {
+            let mut k = *t;
+            k.sort_unstable();
+            seen.insert(k)
+        })
         .collect();
     // directed edges per undirected edge: (face count, how many run low -> high)
     let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
@@ -776,6 +783,17 @@ mod tests {
         assert_eq!(h["open"].as_u64(), Some(0));
         assert_eq!(h["non_manifold"].as_u64(), Some(0));
         assert_eq!(h["intersect"].as_u64(), Some(0));
+        // a second cube stacked on the first (copies at rest): its faces weld onto the first's and drop out
+        let mut stacked = (pos.clone(), tris.clone());
+        stacked.0.extend(pos.iter().copied());
+        stacked
+            .1
+            .extend(tris.iter().map(|t| t.map(|i| i + pos.len() as u32)));
+        let h2 = health(&stacked.0, &stacked.1);
+        assert_eq!(
+            (h2["tris"].as_u64(), h2["non_manifold"].as_u64()),
+            (Some(12), Some(0))
+        );
         // faces of the first quad wind the other way: edges shared with neighbours stop being contiguous
         let mut flipped = tris.clone();
         flipped[0].swap(1, 2);

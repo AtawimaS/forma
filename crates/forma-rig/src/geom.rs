@@ -187,7 +187,7 @@ impl Bvh {
         best
     }
 
-    /// Number of triangle pairs of this tree that intersect and share no vertex index.
+    /// Number of triangle pairs of this tree that cut through each other (`tri_tri_cuts`) and share no vertex index.
     pub fn self_cuts(&self) -> usize {
         if self.nodes.is_empty() {
             return 0;
@@ -211,9 +211,9 @@ impl Bvh {
                         {
                             continue;
                         }
-                        if tri_tri_len(self.tri(ti as usize), self.tri(tj as usize))
-                            .is_some_and(|l| l > 0.0)
-                        {
+                        // lower index first: the test is not symmetric in floats, and the host tests (lower, higher)
+                        let (p, q) = (ti.min(tj) as usize, ti.max(tj) as usize);
+                        if tri_tri_cuts(self.tri(p), self.tri(q)) {
                             cuts += 1;
                         }
                     }
@@ -415,6 +415,57 @@ fn coplanar(t1: [Vec3; 3], t2: [Vec3; 3], n: Vec3) -> bool {
     })
 }
 
+/// Whether two triangles cut through each other, decided as Blender's `isect_tri_tri_v3` decides it: plane sides in double
+/// rounded to float, coplanar pairs never, and an overlap of the two crossing ranges along the planes' common line that
+/// must be more than a touch. Mesh health counts then match the host's checker on the same file.
+pub fn tri_tri_cuts(a: [Vec3; 3], b: [Vec3; 3]) -> bool {
+    let plane = |t: [Vec3; 3]| {
+        let n = (t[0].as_dvec3() - t[1].as_dvec3()).cross(t[2].as_dvec3() - t[1].as_dvec3());
+        (n, -n.dot(t[1].as_dvec3()))
+    };
+    let sides =
+        |(n, d): (glam::DVec3, f64), t: [Vec3; 3]| t.map(|p| (n.dot(p.as_dvec3()) + d) as f32);
+    let one_side = |s: [f32; 3]| {
+        s.iter().all(|&x| x != 0.0) && (s[0] < 0.0) == (s[1] < 0.0) && (s[0] < 0.0) == (s[2] < 0.0)
+    };
+    let (pa, pb) = (plane(a), plane(b));
+    let sb = sides(pa, b);
+    if sb.iter().all(|&x| x == 0.0) || one_side(sb) {
+        return false;
+    }
+    let sa = sides(pb, a);
+    if one_side(sa) {
+        return false;
+    }
+    let dir = pa.0.cross(pb.0);
+    let range = |t: [Vec3; 3], s: [f32; 3]| {
+        let same = |i: usize, j: usize| s[i] != 0.0 && s[j] != 0.0 && (s[i] < 0.0) == (s[j] < 0.0);
+        // the vertex alone on its side of the other plane goes in the middle
+        let o = if same(0, 1) {
+            [1, 2, 0]
+        } else if same(1, 2) {
+            [2, 0, 1]
+        } else {
+            [0, 1, 2]
+        };
+        let dot = |i: usize| dir.dot(t[o[i]].as_dvec3());
+        let mid = s[o[1]];
+        if mid == 0.0 {
+            let x = dot(1) as f32;
+            return (x, x);
+        }
+        let (f0, f1) = (mid / (mid - s[o[0]]), mid / (mid - s[o[2]]));
+        let (o0, o1) = (
+            f64::from(f0) * (dot(0) - dot(1)),
+            f64::from(f1) * (dot(2) - dot(1)),
+        );
+        let (o0, o1) = (o0.min(o1), o0.max(o1));
+        ((dot(1) + o0) as f32, (dot(1) + o1) as f32)
+    };
+    let (ra, rb) = (range(a, sa), range(b, sb));
+    ra.1 > rb.0 && ra.0 < rb.1
+}
+
 /// `f(0..n)` on up to 8 threads, results in index order.
 pub fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let th = std::thread::available_parallelism()
@@ -560,5 +611,24 @@ mod tests {
         v2.extend(v.iter().map(|p| *p + Vec3::splat(0.5)));
         t2.extend(t.iter().map(|f| f.map(|i| i + 8)));
         assert!(Bvh::new(&v2, &t2).self_cuts() > 0);
+    }
+
+    #[test]
+    fn tri_tri_cuts_counts_crossings_only() {
+        let flat = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Y * 2.0];
+        let up = |x: f32, z0: f32| {
+            [
+                Vec3::new(x, 0.5, z0),
+                Vec3::new(x, 0.5, z0 + 1.0),
+                Vec3::new(x, -1.0, z0),
+            ]
+        };
+        assert!(tri_tri_cuts(flat, up(0.5, -0.5))); // stands through the flat one
+        assert!(tri_tri_cuts(up(0.5, -0.5), flat));
+        assert!(!tri_tri_cuts(flat, up(0.5, 0.2))); // above it
+        assert!(tri_tri_cuts(flat, up(0.5, 0.0))); // an edge lying across it counts, as in the host
+        assert!(!tri_tri_cuts(flat, up(5.0, -0.5))); // through the plane, beside the triangle
+        let shifted = flat.map(|p| p + Vec3::new(0.3, 0.3, 0.0));
+        assert!(!tri_tri_cuts(flat, shifted)); // coplanar overlap never counts
     }
 }

@@ -314,7 +314,7 @@ pub fn build(c: &Ctx, p: &Value) -> R<(Vec<Piece>, Images)> {
                 .iter()
                 .enumerate()
                 .fold(0, |b, (i, p)| if p.z < ring[b].z { i } else { b });
-            let mut rolled = ring.clone();
+            let mut rolled = ring;
             rolled.rotate_left(k);
             let r = resample_loop(&rolled, 0.003, 0);
             resample_loop(&r, lt("rim_spacing", spacing)?, 8)

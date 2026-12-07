@@ -35,6 +35,9 @@ pub struct Part {
     pub face_slot: Vec<usize>,
     /// Faces shaded flat (their corners take the face normal and are never shared); empty: all smooth.
     pub flat: Vec<bool>,
+    /// Smooth normal per vertex; empty: from the faces. A decimated part passes its full mesh's normals at the survivors,
+    /// so the coarse triangles shade like the surface they stand for.
+    pub normals: Vec<DVec3>,
 }
 
 pub struct SceneIn<'a> {
@@ -141,6 +144,12 @@ fn prim(
     cn: Option<&[Vec<DVec3>]>,
     faces: &[usize],
 ) -> R<Prim> {
+    // morph normal deltas stay relative to the faces' own normals: added to given `normals` they keep that shading
+    let from_faces = if p.target_normals && !p.normals.is_empty() {
+        vertex_normals(&p.verts, &p.faces)
+    } else {
+        vec![]
+    };
     let tn: Vec<Vec<DVec3>> = if p.target_normals {
         p.targets
             .iter()
@@ -206,7 +215,7 @@ fn prim(
                         m.push(gl(t[vi] - p.verts[vi]));
                     }
                     for (m, t) in out.move_nrm.iter_mut().zip(&tn) {
-                        m.push(gl(t[vi] - nrm[vi]));
+                        m.push(gl(t[vi] - from_faces.get(vi).copied().unwrap_or(nrm[vi])));
                     }
                     n
                 });
@@ -283,7 +292,18 @@ pub fn write(s: &SceneIn) -> R<(Vec<u8>, usize, usize)> {
     let first_part = nodes.len();
     for &pi in &order {
         let p = &s.parts[pi];
-        let nrm = vertex_normals(&p.verts, &p.faces);
+        let nrm = if p.normals.is_empty() {
+            vertex_normals(&p.verts, &p.faces)
+        } else if p.normals.len() == p.verts.len() {
+            p.normals.clone()
+        } else {
+            return Err(format!(
+                "{}: {} normals for {} vertices",
+                p.name,
+                p.normals.len(),
+                p.verts.len()
+            ));
+        };
         let cn = p
             .flat
             .iter()
@@ -550,5 +570,53 @@ mod tests {
         assert!(prims[0]["attributes"]["TEXCOORD_1"].is_u64());
         // the flat quad keeps its four corners to itself (its edge is not shared with the smooth one): 4 + 4 vertices
         assert_eq!((tris, n), (4, 8));
+    }
+
+    #[test]
+    fn given_normals_are_written_and_morph_normal_deltas_stay_on_the_faces() {
+        let doc = json!({"bones": [{"name": "root", "parent": null, "model": [0, 0, 0]}]});
+        let frame = Frame {
+            scale: 1.0,
+            offset: DVec3::ZERO,
+            lift: 0.0,
+        };
+        let sk = Skeleton::from_json(&doc, &frame).unwrap();
+        let verts = vec![DVec3::ZERO, DVec3::X, DVec3::Y];
+        // the target only lifts the flat triangle, so its face normals do not change: deltas 0 whatever `normals` says
+        let part = |normals: Vec<DVec3>| Part {
+            name: "tri".into(),
+            verts: verts.clone(),
+            faces: vec![vec![0, 1, 2]],
+            bones: vec!["root".into()],
+            weights: vec![vec![1.0]; 3],
+            targets: vec![("lift".into(), verts.iter().map(|v| *v + DVec3::Z).collect())],
+            target_normals: true,
+            normals,
+            ..Default::default()
+        };
+        let scene = |p: Part| {
+            write(&SceneIn {
+                parts: &[p],
+                skeleton: &sk,
+                materials: vec![json!({})],
+                images: vec![],
+                extensions: vec![],
+                armature: "rig",
+                skin: "rig",
+            })
+        };
+        let tilted = DVec3::new(0.0, 0.6, 0.8);
+        let (bytes, _, _) = scene(part(vec![tilted; 3])).unwrap();
+        let g = glb::parse(&bytes).unwrap();
+        let prim = &g.json["meshes"][0]["primitives"][0];
+        let at = |v: &Value| v.as_u64().unwrap() as usize;
+        let written = g.vec3s(at(&prim["attributes"]["NORMAL"])).unwrap();
+        let gl_tilted = gl(tilted);
+        assert!(written
+            .iter()
+            .all(|n| (*n - glam::Vec3::from(gl_tilted)).length() < 1e-6));
+        let deltas = g.vec3s(at(&prim["targets"][0]["NORMAL"])).unwrap();
+        assert!(deltas.iter().all(|d| d.length() < 1e-6));
+        assert!(scene(part(vec![tilted; 2])).is_err());
     }
 }

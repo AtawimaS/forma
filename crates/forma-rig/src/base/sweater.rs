@@ -602,9 +602,72 @@ fn knit_corners(uv: &[[f64; 2]], period: f64) -> Vec<[f64; 2]> {
     c
 }
 
+/// A slot's vertices after decimation, with their values.
+struct Sampled {
+    pos: Vec<DVec3>,
+    knit: Vec<[f64; 2]>,
+    period: Vec<f64>,
+    stripe: Vec<[f64; 2]>,
+    shade: Vec<f64>,
+    normals: Vec<DVec3>,
+}
+
+/// A slot's values at its decimated vertices (`keep`, now at `at`): one that kept its place keeps its own, a moved one takes
+/// them from the triangle under it on the full piece it came from (the pieces lie close together, so the search stays on
+/// the vertex's own piece). The knit's u wraps around the piece, so a triangle's corners are unwrapped before they blend.
+fn sample(
+    sl: &Slot,
+    m: &[DVec3],
+    tris: &[[usize; 3]],
+    normals: &[DVec3],
+    keep: &[usize],
+    at: Vec<DVec3>,
+) -> Sampled {
+    let mut s = Sampled {
+        knit: keep.iter().map(|&k| sl.knit[k]).collect(),
+        period: keep.iter().map(|&k| sl.period[k]).collect(),
+        stripe: keep.iter().map(|&k| sl.stripe[k]).collect(),
+        shade: keep.iter().map(|&k| sl.shade[k]).collect(),
+        normals: keep.iter().map(|&k| normals[k]).collect(),
+        pos: at,
+    };
+    for (p, &lo) in sl.starts.iter().enumerate() {
+        let hi = sl.starts.get(p + 1).copied().unwrap_or(m.len());
+        let own: Vec<[u32; 3]> = tris
+            .iter()
+            .filter(|t| (lo..hi).contains(&t[0]))
+            .map(|t| t.map(|v| v as u32))
+            .collect();
+        let moved: Vec<usize> = (0..keep.len())
+            .filter(|&j| (lo..hi).contains(&keep[j]) && s.pos[j] != m[keep[j]])
+            .collect();
+        let points: Vec<DVec3> = moved.iter().map(|&j| s.pos[j]).collect();
+        for (&j, hit) in moved.iter().zip(weights::surface_hits(m, &own, &points)) {
+            let Some((t, b)) = hit else { continue };
+            let c = own[t].map(|v| v as usize);
+            let period = s.period[j];
+            let knit = knit_corners(&c.map(|v| sl.knit[v]), period);
+            let mix = |f: &dyn Fn(usize) -> f64| (0..3).map(|q| b[q] * f(q)).sum::<f64>();
+            s.knit[j] = [
+                mix(&|q| knit[q][0]).rem_euclid(period),
+                mix(&|q| knit[q][1]),
+            ];
+            s.stripe[j] = [mix(&|q| sl.stripe[c[q]][0]), mix(&|q| sl.stripe[c[q]][1])];
+            s.shade[j] = mix(&|q| sl.shade[c[q]]);
+            s.normals[j] = (0..3)
+                .map(|q| normals[c[q]] * b[q])
+                .sum::<DVec3>()
+                .normalize();
+        }
+    }
+    s
+}
+
 /// A slot's meshes joined: vertices with their per-vertex attributes, faces.
 #[derive(Default)]
 struct Slot {
+    /// Where each piece's vertices start.
+    starts: Vec<usize>,
     design: Vec<DVec3>,
     knit: Vec<[f64; 2]>,
     period: Vec<f64>,
@@ -776,6 +839,7 @@ pub fn build(i: &mut In) -> R<Out> {
             let sl = &mut slots[usize::from(p.ribbed)];
             let base = sl.design.len();
             let (knit, period) = f.knit_uv(&cl.v, cl.round_arm);
+            sl.starts.push(base);
             sl.design.extend(&cl.v);
             sl.knit.extend(knit);
             sl.period.extend(vec![period; cl.v.len()]);
@@ -803,39 +867,55 @@ pub fn build(i: &mut In) -> R<Out> {
                 .iter()
                 .map(|&p| f32v(i.frame.to_model(p)))
                 .collect();
-            let (keep, faces): (Vec<usize>, Vec<Vec<usize>>) = if i.decimate {
+            let (s, faces): (Sampled, Vec<Vec<usize>>) = if i.decimate {
                 let ratio = *c.ratios[ji]
                     .get(si)
                     .or(c.ratios[ji].first())
                     .unwrap_or(&1.0);
-                let d = decimate_with(&m, &sl.quads, ratio, triangulate_short, false);
-                let verts: Vec<DVec3> = d.keep.iter().map(|&k| m[k]).collect();
-                let tris: usize = sl.quads.iter().map(|q| q.len() - 2).sum();
-                let hd = hausdorff(&m, &tri_list(&m, &sl.quads), &verts, &d.tris);
+                let d = decimate_with(
+                    &m,
+                    &sl.quads,
+                    ratio,
+                    triangulate_short,
+                    false,
+                    meshopt::SimplifyOptions::None,
+                );
+                let full = tri_list(&m, &sl.quads);
+                let hd = hausdorff(&m, &full, &d.verts, &d.tris);
                 i.report.push(format!(
-                    "{name} slot {si}: {tris} -> {} triangles ({} -> {} vertices), Hausdorff {hd:.3e} model units",
+                    "{name} slot {si}: {} -> {} triangles ({} -> {} vertices), Hausdorff {hd:.3e} model units",
+                    full.len(),
                     d.tris.len(),
                     m.len(),
-                    verts.len()
+                    d.verts.len()
                 ));
-                (d.keep, d.tris.iter().map(|t| t.to_vec()).collect())
+                // the survivors shade with the full piece's normals (see Part::normals)
+                let normals = crate::mesh::vertex_normals(&m, &sl.quads);
+                let s = sample(sl, &m, &full, &normals, &d.keep, d.verts);
+                part.normals.extend(&s.normals);
+                (s, d.tris.iter().map(|t| t.to_vec()).collect())
             } else {
-                ((0..m.len()).collect(), sl.quads.clone())
+                let s = Sampled {
+                    pos: m,
+                    knit: sl.knit.clone(),
+                    period: sl.period.clone(),
+                    stripe: sl.stripe.clone(),
+                    shade: sl.shade.clone(),
+                    normals: vec![],
+                };
+                (s, sl.quads.clone())
             };
             let base = model.len();
-            model.extend(keep.iter().map(|&k| m[k]));
+            model.extend(&s.pos);
             for f in faces {
-                let corners: Vec<[f64; 2]> = f.iter().map(|&v| sl.knit[keep[v]]).collect();
-                part.uv.push(knit_corners(&corners, sl.period[keep[f[0]]]));
-                part.uv1
-                    .push(f.iter().map(|&v| sl.stripe[keep[v]]).collect());
+                let corners: Vec<[f64; 2]> = f.iter().map(|&v| s.knit[v]).collect();
+                part.uv.push(knit_corners(&corners, s.period[f[0]]));
+                part.uv1.push(f.iter().map(|&v| s.stripe[v]).collect());
                 part.faces.push(f.iter().map(|&v| base + v).collect());
                 part.face_slot.push(si);
             }
-            part.colour.extend(shade_colour(
-                &keep.iter().map(|&k| sl.shade[k]).collect::<Vec<_>>(),
-                &i.body.crease_tint,
-            ));
+            part.colour
+                .extend(shade_colour(&s.shade, &i.body.crease_tint));
         }
         part.verts = model;
         // ---- weights: carried from the body (the tee) or the arms (the sleeves) under each vertex
@@ -1129,6 +1209,41 @@ fn short_rows(rows: &[Vec<f64>], n: usize, what: &str) -> R<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A moved vertex takes its knit from the triangle under it, unwrapped first: halfway across the seam where u wraps
+    /// it lands on the seam, not across the piece.
+    #[test]
+    fn a_moved_vertex_blends_the_knit_across_the_wrap() {
+        let period = 4.0;
+        let sl = Slot {
+            starts: vec![0],
+            design: vec![],
+            knit: vec![
+                [period - 0.25, 0.0],
+                [0.25, 0.0],
+                [0.25, 1.0],
+                [period - 0.25, 1.0],
+            ],
+            period: vec![period; 4],
+            stripe: vec![[0.125, 0.0], [0.125, 1.0], [0.125, 1.0], [0.125, 0.0]],
+            shade: vec![0.0, 1.0, 1.0, 0.0],
+            quads: vec![vec![0, 1, 2, 3]],
+        };
+        let m = [DVec3::ZERO, DVec3::X, DVec3::new(1.0, 1.0, 0.0), DVec3::Y];
+        let tris = tri_list(&m, &sl.quads);
+        let s = sample(
+            &sl,
+            &m,
+            &tris,
+            &[DVec3::Z; 4],
+            &[0],
+            vec![DVec3::new(0.5, 0.5, 0.0)],
+        );
+        let u = s.knit[0][0];
+        assert!(u.min(period - u) < 1e-9, "u {u}");
+        assert!((s.knit[0][1] - 0.5).abs() < 1e-9 && (s.shade[0] - 0.5).abs() < 1e-9);
+        assert_eq!(s.period[0], period);
+    }
+
     use super::*;
 
     #[test]
