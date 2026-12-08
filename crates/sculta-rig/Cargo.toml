@@ -1,17 +1,17 @@
 [package]
-name = "forma-rig"
+name = "sculta-rig"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Opt-in headless rig toolkit for Forma: render, check, bake clips and build skinned glTF characters from JSON, without Blender"
+description = "Opt-in headless rig toolkit for Sculta: render, check, bake clips and build skinned glTF characters from JSON, without Blender"
 
 [lib]
-name = "forma_rig"
+name = "sculta_rig"
 path = "src/lib.rs"
 
 [[bin]]
-name = "forma-rig"
+name = "sculta-rig"
 path = "src/main.rs"
 
 [dependencies]

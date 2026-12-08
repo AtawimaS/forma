@@ -891,7 +891,7 @@ fn check_fields(doc: &Value, shape: &Shape, ac: &ArmsCfg) -> R<()> {
             _ => return Err(format!("base.json: unknown tripwire '{name}'")),
         };
         if got.iter().zip(&want).any(|(g, w)| (g - w).abs() > 1e-9) {
-            return Err(format!("tripwire {name} differs: the base.json dump and forma-rig's {name} are out of step"));
+            return Err(format!("tripwire {name} differs: the base.json dump and sculta-rig's {name} are out of step"));
         }
     }
     Ok(())

@@ -232,7 +232,7 @@ fn same_profile(got: &Profile, want: &Value, what: &str) -> R<()> {
     if ok {
         Ok(())
     } else {
-        Err(format!("tripwire: the {what} profile differs from the dump's: the dump and forma-rig's props are out of step"))
+        Err(format!("tripwire: the {what} profile differs from the dump's: the dump and sculta-rig's props are out of step"))
     }
 }
 
@@ -469,7 +469,7 @@ fn same_outline(got: &Outline, want: &Value, what: &str) -> R<()> {
     {
         Ok(())
     } else {
-        Err(format!("tripwire: the cookie's {what} differs from the dump's: the dump and forma-rig's props are out of step"))
+        Err(format!("tripwire: the cookie's {what} differs from the dump's: the dump and sculta-rig's props are out of step"))
     }
 }
 
@@ -994,7 +994,7 @@ pub fn build(doc: &Value, shape: &Shape, frame: &Frame, first_material: usize) -
         .any(|(a, b)| (a - b).abs() > 1e-9)
         || want.len() != ring.len() * 2
     {
-        return Err("tripwire: the cookie's profile differs from the dump's: the dump and forma-rig's props are out of step".into());
+        return Err("tripwire: the cookie's profile differs from the dump's: the dump and sculta-rig's props are out of step".into());
     }
     // the rim slot's rows: 3 and 7 when the key is left out
     let (rim_lo, rim_hi) = if ck["rim_rows"].is_null() {
@@ -1095,7 +1095,7 @@ pub fn build(doc: &Value, shape: &Shape, frame: &Frame, first_material: usize) -
             .zip(&w)
             .any(|(a, b)| (*a - *b).abs().max_element() > 1e-9)
         {
-            return Err("tripwire: cookie_bitten differs from the dump's: the dump and forma-rig's props are out of step".into());
+            return Err("tripwire: cookie_bitten differs from the dump's: the dump and sculta-rig's props are out of step".into());
         }
     }
     parts.push(b.part(

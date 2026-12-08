@@ -286,7 +286,7 @@ pub fn build(c: &Ctx, p: &Value) -> R<(Vec<Piece>, Images)> {
         obj.decimate_locked(budget("coat")?, &lock);
         let mid = obj.tris();
         obj.even_out(&dense, num(l, "coat_edge")?);
-        if std::env::var("FORMA_RIG_TRACE").is_ok() {
+        if std::env::var("SCULTA_RIG_TRACE").is_ok() {
             eprintln!("coat tris {before} -> {mid} -> {}", obj.tris());
         }
         round32(&mut obj);

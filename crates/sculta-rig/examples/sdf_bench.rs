@@ -1,7 +1,7 @@
-//! Timing driver for `forma_rig::sdf` (qa/bench_p4.sh): one op on a pose from a constants JSON, the time inside printed.
+//! Timing driver for `sculta_rig::sdf` (qa/bench_p4.sh): one op on a pose from a constants JSON, the time inside printed.
 //!   sdf_bench <constants.json> <pose> body_distance|surface_nets|crease_shade
-use forma_rig::sdf::{body_distance, crease_shade, field, par_eval, surface_nets, Shape};
 use glam::DVec3;
+use sculta_rig::sdf::{body_distance, crease_shade, field, par_eval, surface_nets, Shape};
 use std::time::Instant;
 
 fn main() {

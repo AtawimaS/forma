@@ -65,7 +65,7 @@ fn mesh(
     let (v, q) = surface_nets(f, bounds, step);
     let v = snap_to_field(&v, &q, f, 3);
     let hid = par_eval(hidden, &v);
-    if std::env::var("FORMA_RIG_TRACE").is_ok() {
+    if std::env::var("SCULTA_RIG_TRACE").is_ok() {
         let gone = q
             .iter()
             .filter(|q| q.iter().all(|&i| hid[i as usize] < -hide))
@@ -725,7 +725,7 @@ pub fn build(c: &Ctx, p: &Value) -> R<(Vec<Piece>, Images)> {
             fs.extend(q.iter().map(|q| q.map(|x| x + off)));
             vs.extend(v);
         }
-        if std::env::var("FORMA_RIG_TRACE").is_ok() {
+        if std::env::var("SCULTA_RIG_TRACE").is_ok() {
             eprintln!(
                 "overalls piece {name} {} verts {} quads",
                 vs.len(),

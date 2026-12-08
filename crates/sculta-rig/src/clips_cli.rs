@@ -3,7 +3,7 @@ use crate::{clips, diff};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-pub const USAGE: &str = "usage: forma-rig clips bake --rig <rig.json> --recipes <recipes.json> --into <static.glb> --out <animated.glb>\n         [--only a,b,...] [--sidecar <clips.json>] [--meshedit <meshedit.json>]\n       forma-rig diff <a.glb> <b.glb> [--anim [--only a,b]] [--match [--only node,node] [--skip-joints a,b]]     (or two .json files)";
+pub const USAGE: &str = "usage: sculta-rig clips bake --rig <rig.json> --recipes <recipes.json> --into <static.glb> --out <animated.glb>\n         [--only a,b,...] [--sidecar <clips.json>] [--meshedit <meshedit.json>]\n       sculta-rig diff <a.glb> <b.glb> [--anim [--only a,b]] [--match [--only node,node] [--skip-joints a,b]]     (or two .json files)";
 
 fn fail(code: i32, msg: &str) -> ! {
     eprintln!("{msg}");
@@ -15,11 +15,11 @@ fn read_json(p: &Path) -> serde_json::Value {
     serde_json::from_slice(&data).unwrap_or_else(|e| fail(1, &format!("{}: {e}", p.display())))
 }
 
-/// `forma-rig clips <args>`; args after the word `clips`.
+/// `sculta-rig clips <args>`; args after the word `clips`.
 pub fn clips_cmd(args: &[String]) {
     if args.first().map(String::as_str) == Some("solve") {
         let [_, rig_path, spec_path] = args else {
-            fail(2, "usage: forma-rig clips solve <rig.json> <solve.json>");
+            fail(2, "usage: sculta-rig clips solve <rig.json> <solve.json>");
         };
         let go = || -> Result<[f64; 9], String> {
             let rig = clips::rig::Rig::parse(read_json(Path::new(rig_path)))?;
@@ -117,7 +117,7 @@ pub fn clips_cmd(args: &[String]) {
     );
 }
 
-/// `forma-rig diff <a> <b> [--anim]`; args after the word `diff`.
+/// `sculta-rig diff <a> <b> [--anim]`; args after the word `diff`.
 pub fn diff_cmd(args: &[String]) {
     let (mut anim, mut matching, mut skip, mut only, mut files) =
         (false, false, Vec::new(), None, Vec::new());

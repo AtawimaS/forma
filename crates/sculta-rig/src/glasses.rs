@@ -396,7 +396,7 @@ impl<'a> Env<'a> {
             let got = env.shift(*w);
             if want.len() != 3 || (0..3).any(|k| (got[k] - want[k]).abs() > 1e-8) {
                 return Err(format!(
-                    "glasses_env.morph.{name} differs: fit.json {want:?}, forma-rig {got:?}; the dump and the body field are out of step"
+                    "glasses_env.morph.{name} differs: fit.json {want:?}, sculta-rig {got:?}; the dump and the body field are out of step"
                 ));
             }
         }

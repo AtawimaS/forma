@@ -698,7 +698,7 @@ pub fn build(spec: &Spec, felt: Option<Image>) -> R<Built> {
 }
 
 pub const USAGE: &str =
-    "usage: forma-rig face --face <face.json> [--base <base.glb> --out <face.glb> [--with-base]] [--data <face-data.json>]";
+    "usage: sculta-rig face --face <face.json> [--base <base.glb> --out <face.glb> [--with-base]] [--data <face-data.json>]";
 
 fn run_inner(args: &[String]) -> Result<String, (i32, String)> {
     use serde_json::json;

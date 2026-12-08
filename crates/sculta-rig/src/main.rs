@@ -1,16 +1,16 @@
-use forma_rig::{glb, mask_rgba, render_glb, write_png, View};
+use sculta_rig::{glb, mask_rgba, render_glb, write_png, View};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-const USAGE: &str = "usage: forma-rig render <glb> --show <node,node,...> [--mask <node>] --out <png> [--mask-out <png>]\n         [--size 600x720] [--ortho 1.9] [--cam-height 0.75] [--yaw 0] [--dist 6]\n         [--clip <name> --time <seconds>]   pose of a clip (see `forma-rig clips <glb>`)\n       forma-rig clips <glb> | pose <glb> ... | check <name> <glb> ...   (forma-rig check for the list)\n       forma-rig item --fit <fit.json> --item <slot>/<id> --base <base.glb> --out <item.glb> [--with-base] [--tops <tops.json>]
-       forma-rig clips bake --rig <rig.json> --recipes <recipes.json> --into <static.glb> --out <animated.glb> [--only a,b] [--sidecar <clips.json>]
-       forma-rig face --face <face.json> --base <base.glb> --out <face.glb>   the face meshes on the base's skeleton
-       forma-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>]\n       forma-rig diff <a.glb> <b.glb> [--anim [--only a,b]]     (or two .json files)";
+const USAGE: &str = "usage: sculta-rig render <glb> --show <node,node,...> [--mask <node>] --out <png> [--mask-out <png>]\n         [--size 600x720] [--ortho 1.9] [--cam-height 0.75] [--yaw 0] [--dist 6]\n         [--clip <name> --time <seconds>]   pose of a clip (see `sculta-rig clips <glb>`)\n       sculta-rig clips <glb> | pose <glb> ... | check <name> <glb> ...   (sculta-rig check for the list)\n       sculta-rig item --fit <fit.json> --item <slot>/<id> --base <base.glb> --out <item.glb> [--with-base] [--tops <tops.json>]
+       sculta-rig clips bake --rig <rig.json> --recipes <recipes.json> --into <static.glb> --out <animated.glb> [--only a,b] [--sidecar <clips.json>]
+       sculta-rig face --face <face.json> --base <base.glb> --out <face.glb>   the face meshes on the base's skeleton
+       sculta-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>]\n       sculta-rig diff <a.glb> <b.glb> [--anim [--only a,b]]     (or two .json files)";
 
-/// The heap cap (FORMA_RIG_MAX_MEM_MB, default 4096, 0 = none): past it an allocation fails and the run stops with
+/// The heap cap (SCULTA_RIG_MAX_MEM_MB, default 4096, 0 = none): past it an allocation fails and the run stops with
 /// one line and exit 1 instead of pushing the machine into swap or the out-of-memory killer. Only blocks
 /// of 64 KiB and more are counted: a runaway size from bad input is always one big block, and counting every small one
 /// would serialise the worker threads on the counter.
@@ -33,7 +33,7 @@ fn big(n: usize) -> usize {
 fn oom(n: usize) -> ! {
     let _ = writeln!(
         std::io::stderr(),
-        "forma-rig: out of memory: a {} MB block does not fit the {} MB cap or the machine (FORMA_RIG_MAX_MEM_MB); check the input's sizes",
+        "sculta-rig: out of memory: a {} MB block does not fit the {} MB cap or the machine (SCULTA_RIG_MAX_MEM_MB); check the input's sizes",
         n >> 20,
         LIMIT.load(Relaxed) >> 20
     );
@@ -108,12 +108,12 @@ fn die(code: i32, msg: &str) -> ! {
 }
 
 /// Crash and hang guards for callers (scripts, agents): a panic prints one line and exits 1, a run longer than
-/// FORMA_RIG_TIMEOUT seconds (default 600, 0 = off) exits 1 instead of hanging its caller, and the heap cap is set.
+/// SCULTA_RIG_TIMEOUT seconds (default 600, 0 = off) exits 1 instead of hanging its caller, and the heap cap is set.
 fn guard() {
     std::panic::set_hook(Box::new(|info| {
         let p = info.payload();
-        if let Some(forma_rig::BadInput(msg)) = p.downcast_ref::<forma_rig::BadInput>() {
-            eprintln!("forma-rig: {msg}");
+        if let Some(sculta_rig::BadInput(msg)) = p.downcast_ref::<sculta_rig::BadInput>() {
+            eprintln!("sculta-rig: {msg}");
             std::process::exit(1);
         }
         let msg = p
@@ -125,24 +125,24 @@ fn guard() {
             .location()
             .map(|l| format!(" at {}:{}", l.file(), l.line()))
             .unwrap_or_default();
-        eprintln!("forma-rig: internal error: {msg}{at}");
+        eprintln!("sculta-rig: internal error: {msg}{at}");
         std::process::exit(1);
     }));
-    let mb = std::env::var("FORMA_RIG_MAX_MEM_MB")
+    let mb = std::env::var("SCULTA_RIG_MAX_MEM_MB")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(4096);
     if mb > 0 {
         LIMIT.store(mb.saturating_mul(1 << 20), Relaxed);
     }
-    let secs = std::env::var("FORMA_RIG_TIMEOUT")
+    let secs = std::env::var("SCULTA_RIG_TIMEOUT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(600);
     if secs > 0 {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
-            eprintln!("forma-rig: timed out after {secs} s (FORMA_RIG_TIMEOUT)");
+            eprintln!("sculta-rig: timed out after {secs} s (SCULTA_RIG_TIMEOUT)");
             std::process::exit(1);
         });
     }
@@ -158,14 +158,14 @@ fn main() {
         })
         .collect();
     match args.first().map(String::as_str) {
-        Some("base") => std::process::exit(forma_rig::base::cli::run(&args[1..])),
-        Some("item") => std::process::exit(forma_rig::cli_item::run(&args[1..])),
-        Some("face") => std::process::exit(forma_rig::face::run(&args[1..])),
+        Some("base") => std::process::exit(sculta_rig::base::cli::run(&args[1..])),
+        Some("item") => std::process::exit(sculta_rig::cli_item::run(&args[1..])),
+        Some("face") => std::process::exit(sculta_rig::face::run(&args[1..])),
         Some("clips") if matches!(args.get(1).map(String::as_str), Some("bake" | "solve")) => {
-            return forma_rig::clips_cli::clips_cmd(&args[1..])
+            return sculta_rig::clips_cli::clips_cmd(&args[1..])
         }
-        Some("diff") => return forma_rig::clips_cli::diff_cmd(&args[1..]),
-        Some("check" | "clips" | "pose") => std::process::exit(forma_rig::check::run(&args)),
+        Some("diff") => return sculta_rig::clips_cli::diff_cmd(&args[1..]),
+        Some("check" | "clips" | "pose") => std::process::exit(sculta_rig::check::run(&args)),
         _ => {}
     }
     if args.first().map(String::as_str) != Some("render") {
@@ -248,7 +248,7 @@ fn main() {
     let g = glb::parse(&data).unwrap_or_else(|e| fail(e));
     let t = Instant::now();
     let r = match &clip {
-        Some(c) => forma_rig::rig::render_posed(&g, &show, mask.as_deref(), &view, c, time),
+        Some(c) => sculta_rig::rig::render_posed(&g, &show, mask.as_deref(), &view, c, time),
         None => render_glb(&g, &show, mask.as_deref(), &view),
     }
     .unwrap_or_else(|e| fail(e));

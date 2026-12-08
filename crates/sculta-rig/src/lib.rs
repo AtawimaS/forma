@@ -1,4 +1,4 @@
-//! forma-rig: headless CPU renderer for rigged glTF scenes (rest pose, orthographic, mask holdout pass).
+//! sculta-rig: headless CPU renderer for rigged glTF scenes (rest pose, orthographic, mask holdout pass).
 #![expect(
     clippy::needless_range_loop,
     reason = "index loops mirror the numpy reference"

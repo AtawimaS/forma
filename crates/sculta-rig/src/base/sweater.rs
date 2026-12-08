@@ -1182,7 +1182,7 @@ fn check(i: &In, c: &Cfg) -> R<()> {
                     a.iter().zip(b).any(|(x, y)| (x - y).abs() > 1e-6) || a.len() != b.len()
                 };
                 if bad(&flat(&uv), &want) || bad(&flat(&ua), &want_arm) {
-                    return Err("tripwire knit_uv differs: the base.json dump and forma-rig's knit_uv are out of step".into());
+                    return Err("tripwire knit_uv differs: the base.json dump and sculta-rig's knit_uv are out of step".into());
                 }
                 continue;
             }
@@ -1190,7 +1190,7 @@ fn check(i: &In, c: &Cfg) -> R<()> {
         };
         let want = nums(t, "v")?;
         if got.iter().zip(&want).any(|(g, w)| (g - w).abs() > 1e-9) {
-            return Err(format!("tripwire {name} differs: the base.json dump and forma-rig's {name} are out of step"));
+            return Err(format!("tripwire {name} differs: the base.json dump and sculta-rig's {name} are out of step"));
         }
     }
     Ok(())

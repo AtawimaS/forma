@@ -329,7 +329,7 @@ impl Fit {
             };
             if got.len() != want.len() || got.iter().zip(&want).any(|(g, w)| (g - w).abs() > 1e-9) {
                 return Err(format!(
-                    "tripwire {name}({a}) differs: fit.json {want:?}, forma-rig {got:?}; the dump and the formulas are out of step"
+                    "tripwire {name}({a}) differs: fit.json {want:?}, sculta-rig {got:?}; the dump and the formulas are out of step"
                 ));
             }
         }

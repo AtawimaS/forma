@@ -1,8 +1,8 @@
 //! Bakes a two-bone rig with one morph mesh end to end and checks the export semantics: one animation per clip, constant
 //! channels as two STEP keys (weights LINEAR), moving channels sampled every frame with LINEAR, quaternions on one hemisphere,
-//! Euler XYZ degrees composed with the rest rotation, and `forma-rig diff --anim` calling the result equal to itself.
-use forma_rig::clips::{bake_into, export::to_bytes};
-use forma_rig::{diff, glb};
+//! Euler XYZ degrees composed with the rest rotation, and `sculta-rig diff --anim` calling the result equal to itself.
+use sculta_rig::clips::{bake_into, export::to_bytes};
+use sculta_rig::{diff, glb};
 use serde_json::{json, Value};
 
 fn static_glb() -> Vec<u8> {

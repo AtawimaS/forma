@@ -1,4 +1,4 @@
-//! `forma-rig check <name> <glb> ...` and `forma-rig clips <glb>`: geometric QA of a rigged GLB posed by its clips.
+//! `sculta-rig check <name> <glb> ...` and `sculta-rig clips <glb>`: geometric QA of a rigged GLB posed by its clips.
 //!
 //! Generic over node names and sets (all passed as flags). Work happens in glTF space (Y up, +Z front); the
 //! directions below are written in Blender's Z-up frame, as the scripts these checks replace wrote them, and
@@ -749,7 +749,7 @@ fn gap(rig: &Rig, a: &Args) -> CR<Out> {
 
 // ---------------------------------------------------------------- dispatch
 
-pub const USAGE: &str = "usage: forma-rig clips <glb> [--json]\n       forma-rig check <name> <glb> [options] [--json]\n  names: clash poke sink gap item-clip item-gap item-inside mesh\n  clash  <glb> [clip,..] --movers a,b --targets a,b --parts p,q [--with a,b] [--frames] [--fps 24] [--sample-fps 15]\n  poke   <glb> clip@t1/t2,.. --skin body,limbs --cloth a,b --wrap b --views name:az:el,.. [--why]\n  sink   <glb> clip@t1/t2,.. --probe a,b --cloth c [--reach 0.25]\n  gap    <glb> <clip> <seconds> --body a --layer b\n  item-clip   <glb> --node n --points a,b --clips c,..|all [--step 2] [--weights -1,0,1 --keys neg,pos] [--out f.json]\n  item-gap    <glb> --node n --body b --poses clip:label,.. [--sectors 8] [--edge 0.08] [--weights ..] [--out f.json]\n  item-inside <glb> --node n --body b --clips c,..|all [--step 3] [--weights ..] [--skip prefix] [--out f.json]\n  mesh   <glb> [--prefix p] [--open k,..] [--baseline base.json] [--out f.json]";
+pub const USAGE: &str = "usage: sculta-rig clips <glb> [--json]\n       sculta-rig check <name> <glb> [options] [--json]\n  names: clash poke sink gap item-clip item-gap item-inside mesh\n  clash  <glb> [clip,..] --movers a,b --targets a,b --parts p,q [--with a,b] [--frames] [--fps 24] [--sample-fps 15]\n  poke   <glb> clip@t1/t2,.. --skin body,limbs --cloth a,b --wrap b --views name:az:el,.. [--why]\n  sink   <glb> clip@t1/t2,.. --probe a,b --cloth c [--reach 0.25]\n  gap    <glb> <clip> <seconds> --body a --layer b\n  item-clip   <glb> --node n --points a,b --clips c,..|all [--step 2] [--weights -1,0,1 --keys neg,pos] [--out f.json]\n  item-gap    <glb> --node n --body b --poses clip:label,.. [--sectors 8] [--edge 0.08] [--weights ..] [--out f.json]\n  item-inside <glb> --node n --body b --clips c,..|all [--step 3] [--weights ..] [--skip prefix] [--out f.json]\n  mesh   <glb> [--prefix p] [--open k,..] [--baseline base.json] [--out f.json]";
 
 const COMMON: &[&str] = &["--fps", "--sample-fps", "--morphs"];
 
@@ -871,7 +871,7 @@ fn run_inner(args: &[String]) -> CR<i32> {
     Ok(code)
 }
 
-/// Entry for `forma-rig clips` and `forma-rig check`: exit 0 ok, 1 failed, 2 bad arguments.
+/// Entry for `sculta-rig clips` and `sculta-rig check`: exit 0 ok, 1 failed, 2 bad arguments.
 pub fn run(args: &[String]) -> i32 {
     match run_inner(args) {
         Ok(c) => c,

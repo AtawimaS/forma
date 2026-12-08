@@ -2,7 +2,7 @@
 //! target) baked at the frame rate into glTF animations on a static GLB, with a clips.json sidecar.
 //!
 //! The crate knows no character: bone and mesh names, constants and the choreography itself come in as JSON (see
-//! `expr` for the expression language and `rig` for the rig file). `forma-rig clips bake` is the command.
+//! `expr` for the expression language and `rig` for the rig file). `sculta-rig clips bake` is the command.
 pub mod bake;
 pub mod clip;
 pub mod export;

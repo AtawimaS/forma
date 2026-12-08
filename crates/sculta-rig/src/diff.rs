@@ -1,4 +1,4 @@
-//! `forma-rig diff a b`: compare two GLBs (or two JSON files) against fixed tolerances.
+//! `sculta-rig diff a b`: compare two GLBs (or two JSON files) against fixed tolerances.
 //! Prints `same`, or one line per mesh or clip outside tolerance. Compared by name, never by bytes:
 //! static (default): per mesh node, primitive and vertex counts, POSITION, every morph target's POSITION delta by target
 //! name and its resulting normals; `--anim`: per animation, the channel set, the duration and every node's translation,

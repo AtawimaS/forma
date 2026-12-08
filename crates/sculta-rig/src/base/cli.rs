@@ -1,9 +1,9 @@
-//! `forma-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>]`
+//! `sculta-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>]`
 use super::{build, Options};
 use std::path::PathBuf;
 
 const USAGE: &str =
-    "usage: forma-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>] [--mesh-data <mesh.json>]";
+    "usage: sculta-rig base --json <base.json> --out <base.glb> [--no-decimate] [--rig <rig.json>] [--mesh-data <mesh.json>]";
 
 /// Runs the subcommand; the exit code.
 pub fn run(args: &[String]) -> i32 {

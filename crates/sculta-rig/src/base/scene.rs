@@ -428,7 +428,7 @@ pub fn write(s: &SceneIn) -> R<(Vec<u8>, usize, usize)> {
         .map(|i| json!({"sampler": 0, "source": i}))
         .collect();
     let mut doc = json!({
-        "asset": {"generator": "forma-rig base", "version": "2.0"},
+        "asset": {"generator": "sculta-rig base", "version": "2.0"},
         "extensionsUsed": s.extensions, "scene": 0, "scenes": [{"name": "Scene", "nodes": [armature]}],
         "nodes": nodes, "skins": skins, "meshes": meshes, "materials": s.materials,
         "accessors": bin.accessors, "bufferViews": bin.views, "buffers": [{"byteLength": bin.data.len()}],

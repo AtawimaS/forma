@@ -81,16 +81,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forma-rig"
-version = "0.4.6"
-dependencies = [
- "glam",
- "meshopt",
- "png",
- "serde_json",
-]
-
-[[package]]
 name = "glam"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -237,6 +227,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "sculta-rig"
+version = "0.4.6"
+dependencies = [
+ "glam",
+ "meshopt",
+ "png",
+ "serde_json",
 ]
 
 [[package]]

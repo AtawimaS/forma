@@ -1,9 +1,9 @@
-//! `forma-rig item`: build one fitted item from a fit.json and write it as a GLB on a base's skeleton.
+//! `sculta-rig item`: build one fitted item from a fit.json and write it as a GLB on a base's skeleton.
 use crate::{fit::Fit, glasses, glb, hats, item};
 use std::time::Instant;
 
 pub const USAGE: &str =
-    "usage: forma-rig item --fit <fit.json> --item <slot/id> --base <base.glb> --out <item.glb> [--with-base] | forma-rig item --fit <fit.json> --item <slot/id> --layout <layout.json>";
+    "usage: sculta-rig item --fit <fit.json> --item <slot/id> --base <base.glb> --out <item.glb> [--with-base] | sculta-rig item --fit <fit.json> --item <slot/id> --layout <layout.json>";
 
 fn run_inner(args: &[String]) -> Result<String, (i32, String)> {
     let (mut fit_p, mut id, mut base_p, mut out_p, mut with_base) = (None, None, None, None, false);

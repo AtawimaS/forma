@@ -299,7 +299,7 @@ impl Ctx {
             };
             if got.iter().zip(&want).any(|(g, w)| (g - w).abs() > 1e-9) {
                 return Err(format!(
-                    "tripwire {name} differs: the tops.json dump and forma-rig's {name} are out of step"
+                    "tripwire {name} differs: the tops.json dump and sculta-rig's {name} are out of step"
                 ));
             }
         }
@@ -596,7 +596,7 @@ pub fn build(fit: &Fit, doc: &Value, id: &str) -> R<Built> {
         let arms = matches!(&p.skin, Skin::Blend(n, _) if n.starts_with(&ctx.arm.names));
         ctx.morph(p, arms);
     }
-    if let Ok(path) = std::env::var("FORMA_RIG_PIECES") {
+    if let Ok(path) = std::env::var("SCULTA_RIG_PIECES") {
         dump_pieces(&path, &pieces)?; // for qa/tops_parity.py: which vertex belongs to which piece
     }
     let find = |t: Option<&str>| -> R<Option<usize>> {
